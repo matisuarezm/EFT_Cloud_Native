@@ -1,4 +1,4 @@
-# Eventos Cloud Native – Semanas 1 a 6 (CDY2204)
+# Eventos Cloud Native – Semanas 1 a 7 (CDY2204)
 
 ## Cinthya Guzman / Matias Suarez
 
@@ -113,6 +113,73 @@ Respuesta `201 Created`:
 | 404 | El evento o la compra no existen |
 | 409 | No quedan entradas suficientes o el evento ya se realizó |
 | 503 | ventas-service no logra comunicarse con eventos-service |
+
+---
+
+## Semana 7 – Colas y mensajes asíncronos con RabbitMQ
+
+**Caso:** la creación del resumen de compra (Semana 1) envía la **boleta** a una cola **RabbitMQ**, y un
+**endpoint consumidor** la saca de la cola y la guarda en una **tabla nueva `BOLETAS`** de Oracle Cloud.
+
+```
+ POST /api/compras ──► ventas-service guarda la compra (COMPRAS)
+                          │ PRODUCTOR (después del commit)
+                          ▼
+              boletas.exchange (direct) ──routing key "boleta.nueva"──► boletas.queue (durable)
+                                                                             │ la boleta espera aquí
+ POST /api/boletas/consumir ──► CONSUMIDOR: basicGet ─► guarda en BOLETAS (Oracle) ─► basicAck
+```
+
+### Servicio de colas (contenedor)
+
+| Elemento | Valor |
+|---|---|
+| Contenedor | `rabbitmq` (imagen `rabbitmq:3-management`) en el mismo `compose.yml` de la EC2 |
+| Interfaz de administración | `http://<ip-ec2>:15672` (abrir el puerto 15672 en el Security Group) |
+| AMQP | puerto 5672, solo por la red interna de Docker (no se publica) |
+| Usuario | secretos `RABBITMQ_USER` / `RABBITMQ_PASS` (el usuario `guest` solo funciona desde localhost) |
+| Exchange | `boletas.exchange` (direct, durable) |
+| Cola | `boletas.queue` (durable; los mensajes son persistentes) |
+| Binding | `boletas.exchange` → `boletas.queue` con routing key `boleta.nueva` |
+| Persistencia | volumen Docker `rabbitmq-data` |
+
+El exchange, la cola y el binding los crea Spring (`RabbitMQConfig`) al conectarse.
+
+### Endpoints nuevos (ventas-service)
+
+| Método | Ruta | Rol | Qué hace |
+|---|---|---|---|
+| POST | `/api/compras` | gerente | Guarda la compra y **envía la boleta a la cola** (productor) |
+| POST | `/api/boletas/enviar/{compraId}` | gerente | Productor manual: (re)envía la boleta de una compra → `202` |
+| POST | `/api/boletas/consumir?maximo=50` | gerente | **Consumidor**: lee la cola y guarda en `BOLETAS` (descarta duplicados e inválidos) |
+| GET | `/api/boletas/cola` | gerente, vendedor | Mensajes pendientes en `boletas.queue` |
+| GET | `/api/boletas` | gerente, vendedor | Boletas guardadas en Oracle |
+
+### Clases nuevas
+
+| Archivo | Responsabilidad |
+|---|---|
+| `config/RabbitMQConfig.java` | Exchange, cola, binding y conversor JSON |
+| `service/BoletaProductorService.java` | Publica la boleta (`convertAndSend`), después del commit de la compra |
+| `service/BoletaConsumidorService.java` | `basicGet` con ack manual: guarda y recién entonces confirma (`basicAck`); si Oracle falla, `basicNack` y el mensaje vuelve a la cola |
+| `model/Boleta.java` + `BoletaRepository` | Tabla `BOLETAS` (COMPRA_ID único) |
+| `controller/BoletaController.java` | Endpoints de la tabla anterior |
+| `BoletaControllerTests` | Productor, consumidor (ack, duplicado, inválido), estado de la cola y roles, con RabbitMQ simulado |
+
+### API Gateway (rutas nuevas, con el autorizador `AzureB2C-JWT`)
+
+| Ruta | Integración (ANY) |
+|---|---|
+| GET `/api/boletas` | `http://184.197.226.230:8082/api/boletas` |
+| GET `/api/boletas/cola` | `http://184.197.226.230:8082/api/boletas/cola` |
+| POST `/api/boletas/consumir` | `http://184.197.226.230:8082/api/boletas/consumir` |
+| POST `/api/boletas/enviar/{id}` | `http://184.197.226.230:8082/api/boletas/enviar/{id}` |
+
+### Postman
+
+Carpeta **Semana 7 - RabbitMQ**: estado de la cola → comprar (la boleta queda en la cola) → estado (pendientes > 0)
+→ reenvío manual → **consumir** (guardadas ≥ 1, el reenvío sale como duplicado) → cola vacía → boletas en Oracle
+→ vendedor consulta (200) e intenta consumir (403).
 
 ---
 
@@ -603,6 +670,7 @@ En el repositorio: **Settings → Secrets and variables → Actions → New repo
 | `AWS_SESSION_TOKEN` | Learner Lab → AWS Details (Semana 2) |
 | `ISSUER_URI` | Emisor del token del user flow de Azure, formato `tfp` (Semana 6) |
 | `AUDIENCE` | Id. de aplicación (cliente) de Azure (Semana 5) |
+| `RABBITMQ_USER` / `RABBITMQ_PASS` | Usuario y clave del contenedor RabbitMQ (Semana 7) |
 
 ### 5. Desplegar
 

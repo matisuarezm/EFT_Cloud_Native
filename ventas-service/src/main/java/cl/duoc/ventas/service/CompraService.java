@@ -2,6 +2,7 @@ package cl.duoc.ventas.service;
 
 import cl.duoc.ventas.client.EventosClient;
 import cl.duoc.ventas.dto.ActualizarClienteRequest;
+import cl.duoc.ventas.dto.BoletaMensaje;
 import cl.duoc.ventas.dto.CompraRequest;
 import cl.duoc.ventas.dto.CompraResponse;
 import cl.duoc.ventas.dto.EventoDto;
@@ -23,16 +24,20 @@ public class CompraService {
 
     private final CompraRepository repository;
     private final EventosClient eventosClient;
+    private final BoletaProductorService boletaProductor;
 
-    public CompraService(CompraRepository repository, EventosClient eventosClient) {
+    public CompraService(CompraRepository repository, EventosClient eventosClient,
+                         BoletaProductorService boletaProductor) {
         this.repository = repository;
         this.eventosClient = eventosClient;
+        this.boletaProductor = boletaProductor;
     }
 
     /**
      * 1. Reserva las entradas en eventos-service (valida que el evento exista y tenga cupos).
      * 2. Calcula el total con el precio vigente del evento.
      * 3. Guarda la compra en Oracle y devuelve el resumen.
+     * 4. Semana 7: envia la boleta (el resumen) a la cola de RabbitMQ, despues de guardar.
      */
     @Transactional
     public CompraResponse comprar(CompraRequest request) {
@@ -55,6 +60,9 @@ public class CompraService {
         Compra guardada = repository.save(compra);
         log.info("Compra {} registrada: {} entrada(s) para '{}' por ${}",
                 guardada.getId(), guardada.getCantidadEntradas(), guardada.getNombreEvento(), total);
+
+        // Semana 7: la boleta viaja a RabbitMQ de forma asincrona; el cliente no espera a que se procese
+        boletaProductor.enviarDespuesDeGuardar(BoletaMensaje.desde(guardada));
         return CompraResponse.desde(guardada);
     }
 

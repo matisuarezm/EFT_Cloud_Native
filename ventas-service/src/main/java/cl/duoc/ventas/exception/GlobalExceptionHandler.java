@@ -1,6 +1,7 @@
 package cl.duoc.ventas.exception;
 
 import org.slf4j.Logger;
+import org.springframework.amqp.AmqpException;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -69,6 +70,14 @@ public class GlobalExceptionHandler {
         log.error(ex.getMessage());
         // Aplica a S3 (credenciales vencidas, bucket) y a EFS (no montado, sin permisos)
         return respuesta(HttpStatus.BAD_GATEWAY, ex.getMessage(), null);
+    }
+
+    // Semana 7: RabbitMQ no disponible (contenedor detenido, credenciales incorrectas) -> 503
+    @ExceptionHandler(AmqpException.class)
+    public ResponseEntity<Map<String, Object>> colaNoDisponible(AmqpException ex) {
+        log.error("RabbitMQ no disponible: {}", ex.getMessage());
+        return respuesta(HttpStatus.SERVICE_UNAVAILABLE,
+                "El servicio de colas (RabbitMQ) no esta disponible, intente nuevamente", null);
     }
 
     @ExceptionHandler(MethodArgumentNotValidException.class)

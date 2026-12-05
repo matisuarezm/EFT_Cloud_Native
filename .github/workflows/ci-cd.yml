@@ -118,11 +118,14 @@ jobs:
           # Semana 5: datos del IDaaS para que Spring Security valide el JWT
           ISSUER_URI: ${{ secrets.ISSUER_URI }}
           AUDIENCE: ${{ secrets.AUDIENCE }}
+          # Semana 7: usuario y clave del contenedor RabbitMQ
+          RABBITMQ_USER: ${{ secrets.RABBITMQ_USER }}
+          RABBITMQ_PASS: ${{ secrets.RABBITMQ_PASS }}
         with:
           host: ${{ secrets.EC2_HOST }}
           username: ${{ secrets.EC2_USER }}
           key: ${{ secrets.EC2_SSH_KEY }}
-          envs: DOCKERHUB_USERNAME,DOCKERHUB_TOKEN,IMAGE_TAG,DB_URL,DB_USERNAME,DB_PASSWORD,S3_BUCKET,AWS_ACCESS_KEY_ID,AWS_SECRET_ACCESS_KEY,AWS_SESSION_TOKEN,ISSUER_URI,AUDIENCE
+          envs: DOCKERHUB_USERNAME,DOCKERHUB_TOKEN,IMAGE_TAG,DB_URL,DB_USERNAME,DB_PASSWORD,S3_BUCKET,AWS_ACCESS_KEY_ID,AWS_SECRET_ACCESS_KEY,AWS_SESSION_TOKEN,ISSUER_URI,AUDIENCE,RABBITMQ_USER,RABBITMQ_PASS
           command_timeout: 15m
           script: |
             set -e
@@ -142,6 +145,8 @@ jobs:
               echo "AWS_SESSION_TOKEN=$AWS_SESSION_TOKEN"
               echo "ISSUER_URI=$ISSUER_URI"
               echo "AUDIENCE=$AUDIENCE"
+              echo "RABBITMQ_USER=$RABBITMQ_USER"
+              echo "RABBITMQ_PASS='$RABBITMQ_PASS'"
             } > .env
             # Semana 3: el EFS debe estar montado en /mnt/efs (ver README, paso EFS)
             if ! mountpoint -q /mnt/efs; then

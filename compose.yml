@@ -1,6 +1,28 @@
 # Despliegue de los dos microservicios en la instancia EC2.
 # Las variables (${...}) se leen del archivo .env que el pipeline crea en la EC2.
 services:
+  # Semana 7: servicio de colas RabbitMQ (imagen con la interfaz de administracion web)
+  rabbitmq:
+    image: rabbitmq:3-management
+    container_name: rabbitmq
+    restart: unless-stopped
+    hostname: rabbitmq              # nombre fijo: RabbitMQ guarda sus datos por nombre de nodo
+    ports:
+      - "15672:15672"               # interfaz de administracion (http://<ip-ec2>:15672)
+      # el puerto AMQP 5672 NO se publica: solo lo usa ventas-service por la red interna de Docker
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASS}
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq   # la cola y sus mensajes sobreviven a un reinicio
+    mem_limit: 350m
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 30s
+
   eventos-service:
     image: ${DOCKERHUB_USERNAME}/eventos-service:${IMAGE_TAG:-latest}
     container_name: eventos-service
@@ -44,6 +66,10 @@ services:
       AWS_SESSION_TOKEN: ${AWS_SESSION_TOKEN}
       # Semana 3: carpeta donde el contenedor ve el EFS (almacenamiento temporal de tickets)
       EFS_PATH: /app/efs
+      # Semana 7: conexion a RabbitMQ por la red interna de Docker
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_USER: ${RABBITMQ_USER}
+      RABBITMQ_PASS: ${RABBITMQ_PASS}
       # Semana 5: Spring Security valida el JWT de Azure AD B2C (emisor y audiencia)
       ISSUER_URI: ${ISSUER_URI}
       AUDIENCE: ${AUDIENCE}
@@ -55,9 +81,14 @@ services:
     depends_on:
       eventos-service:
         condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://localhost:8082/actuator/health"]
       interval: 15s
       timeout: 5s
       retries: 10
       start_period: 60s
+
+volumes:
+  rabbitmq-data:

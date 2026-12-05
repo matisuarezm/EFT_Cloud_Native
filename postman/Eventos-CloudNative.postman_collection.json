@@ -1,6 +1,6 @@
 {
   "info": {
-    "name": "Eventos Cloud Native - Semanas 1 a 6",
+    "name": "Eventos Cloud Native - Semanas 1 a 7",
     "description": "Pruebas de eventos-service y ventas-service. Cambia la variable 'host' por la IP elastica de tu EC2 (o localhost).",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
@@ -54,9 +54,340 @@
       "key": "tokenVendedor",
       "value": "",
       "type": "string"
+    },
+    {
+      "key": "pendientesAntes",
+      "value": "0",
+      "type": "string"
     }
   ],
   "item": [
+    {
+      "name": "Semana 7 - RabbitMQ (boletas por cola)",
+      "description": "La compra envia la boleta a RabbitMQ (productor) y POST /api/boletas/consumir la guarda en la tabla BOLETAS de Oracle (consumidor). Usa tokenGerente (coleccion) y tokenVendedor.",
+      "auth": {
+        "type": "bearer",
+        "bearer": [
+          {
+            "key": "token",
+            "value": "{{tokenGerente}}",
+            "type": "string"
+          }
+        ]
+      },
+      "item": [
+        {
+          "name": "1. Estado de la cola (antes)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{gatewayUrl}}/api/boletas/cola",
+              "host": [
+                "{{gatewayUrl}}"
+              ],
+              "path": [
+                "api",
+                "boletas",
+                "cola"
+              ]
+            },
+            "description": "Cuantas boletas esperan en boletas.queue (igual que la columna Ready de RabbitMQ)."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                  "pm.collectionVariables.set('pendientesAntes', pm.response.json().mensajesPendientes);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "2. Comprar entradas (PRODUCTOR: envia la boleta a la cola)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{gatewayUrl}}/api/compras",
+              "host": [
+                "{{gatewayUrl}}"
+              ],
+              "path": [
+                "api",
+                "compras"
+              ]
+            },
+            "description": "La compra se guarda en Oracle (COMPRAS) y su boleta se publica en boletas.exchange con routing key boleta.nueva.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"eventoId\": {{eventoId}},\n  \"cantidad\": 2,\n  \"nombreCliente\": \"Camila Rojas\",\n  \"emailCliente\": \"camila.rojas@correo.cl\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 201 - compra creada', () => pm.response.to.have.status(201));",
+                  "pm.collectionVariables.set('compraId', pm.response.json().idCompra);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "3. Estado de la cola (la boleta espera en RabbitMQ)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{gatewayUrl}}/api/boletas/cola",
+              "host": [
+                "{{gatewayUrl}}"
+              ],
+              "path": [
+                "api",
+                "boletas",
+                "cola"
+              ]
+            },
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Hay al menos una boleta pendiente', () => pm.expect(pm.response.json().mensajesPendientes).to.be.above(0));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "4. Reenviar boleta manualmente (endpoint productor)",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{gatewayUrl}}/api/boletas/enviar/{{compraId}}",
+              "host": [
+                "{{gatewayUrl}}"
+              ],
+              "path": [
+                "api",
+                "boletas",
+                "enviar",
+                "{{compraId}}"
+              ]
+            },
+            "description": "Endpoint del productor: vuelve a publicar la boleta de una compra (sirve si RabbitMQ estaba caido)."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 202 - boleta enviada a la cola', () => pm.response.to.have.status(202));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "5. Consumir la cola (CONSUMIDOR: guarda en Oracle)",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{gatewayUrl}}/api/boletas/consumir",
+              "host": [
+                "{{gatewayUrl}}"
+              ],
+              "path": [
+                "api",
+                "boletas",
+                "consumir"
+              ]
+            },
+            "description": "Saca las boletas de boletas.queue y las guarda en la tabla BOLETAS de Oracle Cloud (ack manual)."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test('Guardo al menos una boleta en BOLETAS', () => pm.expect(r.guardadas).to.be.at.least(1));",
+                  "pm.test('El reenvio de la misma compra no se duplica', () => pm.expect(r.duplicadas).to.be.at.least(1));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "6. Estado de la cola (vacia)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{gatewayUrl}}/api/boletas/cola",
+              "host": [
+                "{{gatewayUrl}}"
+              ],
+              "path": [
+                "api",
+                "boletas",
+                "cola"
+              ]
+            },
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('La cola quedo vacia', () => pm.expect(pm.response.json().mensajesPendientes).to.eql(0));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "7. Boletas guardadas en Oracle",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{gatewayUrl}}/api/boletas",
+              "host": [
+                "{{gatewayUrl}}"
+              ],
+              "path": [
+                "api",
+                "boletas"
+              ]
+            },
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('La boleta de la compra esta en BOLETAS', () => pm.expect(pm.response.json().map(b => b.compraId)).to.include(pm.collectionVariables.get('compraId')));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "8. Vendedor ve las boletas -> 200",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{gatewayUrl}}/api/boletas",
+              "host": [
+                "{{gatewayUrl}}"
+              ],
+              "path": [
+                "api",
+                "boletas"
+              ]
+            },
+            "description": "",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tokenVendedor}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200 - vendedor puede consultar', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "9. Vendedor intenta consumir la cola -> 403",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{gatewayUrl}}/api/boletas/consumir",
+              "host": [
+                "{{gatewayUrl}}"
+              ],
+              "path": [
+                "api",
+                "boletas",
+                "consumir"
+              ]
+            },
+            "description": "",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tokenVendedor}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 403 - solo gerente consume', () => pm.response.to.have.status(403));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
     {
       "name": "Semana 6 - Sumativa (API Gateway + Azure AD B2C + roles)",
       "description": "Todas las llamadas pasan por el API Gateway. Antes de ejecutar: pega en las variables tokenGerente y tokenVendedor el token de cada usuario (user flow -> jwt.ms, dura 1 hora).",

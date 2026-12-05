@@ -62,6 +62,12 @@
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-actuator</artifactId>
         </dependency>
+
+        <!-- Semana 7: RabbitMQ (protocolo AMQP) para enviar y consumir boletas de forma asincrona -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-amqp</artifactId>
+        </dependency>
         <!-- Semana 5: Spring Security (autenticacion y autorizacion) -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
