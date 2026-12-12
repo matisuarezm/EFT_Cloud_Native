@@ -97,7 +97,7 @@ class TicketColaTests {
     private Long compraId;
 
     @BeforeEach
-    void preparar() {
+    void preparar() throws Exception {
         procesadoRepository.deleteAll();
         ticketRepository.deleteAll();
         FileSystemUtils.deleteRecursively(Path.of(efsPath));
