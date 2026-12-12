@@ -1,6 +1,6 @@
 {
   "info": {
-    "name": "Eventos Cloud Native - Semanas 1 a 7",
+    "name": "Eventos Cloud Native - Semanas 1 a 8",
     "description": "Pruebas de eventos-service y ventas-service. Cambia la variable 'host' por la IP elastica de tu EC2 (o localhost).",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
@@ -62,6 +62,703 @@
     }
   ],
   "item": [
+    {
+      "name": "Semana 8 - Sumativa (2 colas de tickets + roles)",
+      "description": "Cola 1 (tickets.queue): datos de cada operacion de ticket. Cola 2 (tickets.error.queue): mensajes con error. Rol gerente: todo; rol vendedor: solo descargar tickets.",
+      "item": [
+        {
+          "name": "A. Gerente (resto de endpoints)",
+          "auth": {
+            "type": "bearer",
+            "bearer": [
+              {
+                "key": "token",
+                "value": "{{tokenGerente}}",
+                "type": "string"
+              }
+            ]
+          },
+          "item": [
+            {
+              "name": "1. Estado de las dos colas (antes)",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{gatewayUrl}}/api/cola-tickets",
+                  "host": [
+                    "{{gatewayUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "cola-tickets"
+                  ]
+                },
+                "description": ""
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                      "const r = pm.response.json();",
+                      "pm.test('Muestra cola 1 y cola 2', () => { pm.expect(r.cola1).to.eql('tickets.queue'); pm.expect(r.cola2).to.eql('tickets.error.queue'); });"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "2. Listar eventos",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{gatewayUrl}}/api/eventos",
+                  "host": [
+                    "{{gatewayUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "eventos"
+                  ]
+                },
+                "description": ""
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                      "const e = pm.response.json(); if (e.length) pm.collectionVariables.set('eventoId', e[0].id);"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "3. Comprar entradas",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{gatewayUrl}}/api/compras",
+                  "host": [
+                    "{{gatewayUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "compras"
+                  ]
+                },
+                "description": "",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"eventoId\": {{eventoId}},\n  \"cantidad\": 2,\n  \"nombreCliente\": \"Camila Rojas\",\n  \"emailCliente\": \"camila.rojas@correo.cl\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('Status 201', () => pm.response.to.have.status(201));",
+                      "pm.collectionVariables.set('compraId', pm.response.json().idCompra);"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "4. Generar tickets (se suben a S3 y van a la COLA 1)",
+              "request": {
+                "method": "POST",
+                "header": [],
+                "url": {
+                  "raw": "{{gatewayUrl}}/api/compras/{{compraId}}/tickets",
+                  "host": [
+                    "{{gatewayUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "compras",
+                    "{{compraId}}",
+                    "tickets"
+                  ]
+                },
+                "description": "Requisito: generar tickets. Cada ticket generado envia sus datos a la cola 1 (operacion GENERADO)."
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('Status 201 - generar tickets', () => pm.response.to.have.status(201));",
+                      "const t = pm.response.json();",
+                      "pm.collectionVariables.set('ticketId', t[0].id); pm.collectionVariables.set('usuario', t[0].usuario);",
+                      "pm.test('Subidos a S3 en carpetas por evento y usuario', () => pm.expect(t[0].rutaArchivo).to.match(/^tickets\\/evento-\\d+\\/.+\\/ticket-\\d+\\.pdf$/));"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "5. Modificar ticket (va a la COLA 1)",
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{gatewayUrl}}/api/tickets/{{ticketId}}",
+                  "host": [
+                    "{{gatewayUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "tickets",
+                    "{{ticketId}}"
+                  ]
+                },
+                "description": "Requisito: modificar detalles del ticket. Operacion MODIFICADO -> cola 1.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"nombreAsistente\": \"Pedro Soto\",\n  \"sector\": \"VIP\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('Status 200 - modificar', () => pm.response.to.have.status(200));"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "6. Estado de las colas (tickets esperando en la cola 1)",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{gatewayUrl}}/api/cola-tickets",
+                  "host": [
+                    "{{gatewayUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "cola-tickets"
+                  ]
+                },
+                "description": ""
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                      "pm.test('Hay tickets pendientes en la cola 1', () => pm.expect(pm.response.json().cola1Pendientes).to.be.at.least(3));"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "7. Simular un ticket con error (mensaje incompleto a la cola 1)",
+              "request": {
+                "method": "POST",
+                "header": [],
+                "url": {
+                  "raw": "{{gatewayUrl}}/api/cola-tickets/simular-error",
+                  "host": [
+                    "{{gatewayUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "cola-tickets",
+                    "simular-error"
+                  ]
+                },
+                "description": "Envia a la cola 1 un mensaje sin ticketId: al consumirlo se rechaza y RabbitMQ lo mueve a la cola 2."
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('Status 202', () => pm.response.to.have.status(202));"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "8. CONSUMIR la cola 1 (guarda en TICKETS_PROCESADOS)",
+              "request": {
+                "method": "POST",
+                "header": [],
+                "url": {
+                  "raw": "{{gatewayUrl}}/api/cola-tickets/consumir",
+                  "host": [
+                    "{{gatewayUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "cola-tickets",
+                    "consumir"
+                  ]
+                },
+                "description": "Endpoint consumidor: cola 1 -> tabla TICKETS_PROCESADOS. Los mensajes invalidos se rechazan y van a la cola 2."
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                      "const r = pm.response.json();",
+                      "pm.test('Guardo los tickets en Oracle', () => pm.expect(r.guardados).to.be.at.least(3));",
+                      "pm.test('El mensaje con error se envio a la cola 2', () => pm.expect(r.enviadosACola2).to.be.at.least(1));"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "9. Estado de las colas (cola 1 vacia, error en la cola 2)",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{gatewayUrl}}/api/cola-tickets",
+                  "host": [
+                    "{{gatewayUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "cola-tickets"
+                  ]
+                },
+                "description": ""
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                      "const r = pm.response.json();",
+                      "pm.test('Cola 1 vacia', () => pm.expect(r.cola1Pendientes).to.eql(0));",
+                      "pm.test('Cola 2 con errores', () => pm.expect(r.cola2Errores).to.be.at.least(1));"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "10. Ver los mensajes con error (COLA 2)",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{gatewayUrl}}/api/cola-tickets/errores",
+                  "host": [
+                    "{{gatewayUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "cola-tickets",
+                    "errores"
+                  ]
+                },
+                "description": ""
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                      "pm.test('La cola 2 tiene el mensaje rechazado', () => pm.expect(pm.response.json().map(e => e.origen)).to.include('consumidor (dead-letter)'));"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "11. Tickets procesados en Oracle",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{gatewayUrl}}/api/cola-tickets/procesados",
+                  "host": [
+                    "{{gatewayUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "cola-tickets",
+                    "procesados"
+                  ]
+                },
+                "description": ""
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                      "pm.test('El ticket generado esta en TICKETS_PROCESADOS', () => pm.expect(pm.response.json().map(t => t.ticketId)).to.include(pm.collectionVariables.get('ticketId')));"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "12. Estadisticas por evento",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{gatewayUrl}}/api/estadisticas/eventos",
+                  "host": [
+                    "{{gatewayUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "estadisticas",
+                    "eventos"
+                  ]
+                },
+                "description": "Requisito: reportar estadisticas de ventas y reservas por evento."
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('Status 200 - estadisticas', () => pm.response.to.have.status(200));"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "13. Eliminar ticket (va a la COLA 1)",
+              "request": {
+                "method": "DELETE",
+                "header": [],
+                "url": {
+                  "raw": "{{gatewayUrl}}/api/tickets/{{ticketId}}",
+                  "host": [
+                    "{{gatewayUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "tickets",
+                    "{{ticketId}}"
+                  ]
+                },
+                "description": "Requisito: eliminar tickets especificos. Operacion ELIMINADO -> cola 1."
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('Status 200 - eliminar', () => pm.response.to.have.status(200));"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "14. Consumir la cola 1 (registra la eliminacion)",
+              "request": {
+                "method": "POST",
+                "header": [],
+                "url": {
+                  "raw": "{{gatewayUrl}}/api/cola-tickets/consumir",
+                  "host": [
+                    "{{gatewayUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "cola-tickets",
+                    "consumir"
+                  ]
+                },
+                "description": ""
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                      "pm.test('Guardo la operacion ELIMINADO', () => pm.expect(pm.response.json().registros.map(r => r.operacion)).to.include('ELIMINADO'));"
+                    ]
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "B. Vendedor (solo descargar tickets)",
+          "auth": {
+            "type": "bearer",
+            "bearer": [
+              {
+                "key": "token",
+                "value": "{{tokenVendedor}}",
+                "type": "string"
+              }
+            ]
+          },
+          "item": [
+            {
+              "name": "15. Vendedor descarga tickets por evento -> 200",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{gatewayUrl}}/api/tickets/descargar?eventoId={{eventoId}}",
+                  "host": [
+                    "{{gatewayUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "tickets",
+                    "descargar"
+                  ],
+                  "query": [
+                    {
+                      "key": "eventoId",
+                      "value": "{{eventoId}}"
+                    }
+                  ]
+                },
+                "description": ""
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('Status 200 - rol vendedor: descarga permitida', () => pm.response.to.have.status(200));"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "16. Vendedor descarga tickets por usuario -> 200",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{gatewayUrl}}/api/tickets/descargar?usuario={{usuario}}",
+                  "host": [
+                    "{{gatewayUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "tickets",
+                    "descargar"
+                  ],
+                  "query": [
+                    {
+                      "key": "usuario",
+                      "value": "{{usuario}}"
+                    }
+                  ]
+                },
+                "description": ""
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('Status 200', () => pm.response.to.have.status(200));"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "17. Vendedor intenta ver estadisticas -> 403",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{gatewayUrl}}/api/estadisticas/eventos",
+                  "host": [
+                    "{{gatewayUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "estadisticas",
+                    "eventos"
+                  ]
+                },
+                "description": ""
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('Status 403 - solo puede descargar', () => pm.response.to.have.status(403));"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "18. Vendedor intenta generar tickets -> 403",
+              "request": {
+                "method": "POST",
+                "header": [],
+                "url": {
+                  "raw": "{{gatewayUrl}}/api/compras/{{compraId}}/tickets",
+                  "host": [
+                    "{{gatewayUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "compras",
+                    "{{compraId}}",
+                    "tickets"
+                  ]
+                },
+                "description": ""
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('Status 403', () => pm.response.to.have.status(403));"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "19. Vendedor intenta consumir la cola -> 403",
+              "request": {
+                "method": "POST",
+                "header": [],
+                "url": {
+                  "raw": "{{gatewayUrl}}/api/cola-tickets/consumir",
+                  "host": [
+                    "{{gatewayUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "cola-tickets",
+                    "consumir"
+                  ]
+                },
+                "description": ""
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('Status 403', () => pm.response.to.have.status(403));"
+                    ]
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "C. Sin token",
+          "item": [
+            {
+              "name": "20. Sin token -> 401 (API Gateway)",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{gatewayUrl}}/api/cola-tickets",
+                  "host": [
+                    "{{gatewayUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "cola-tickets"
+                  ]
+                },
+                "description": "",
+                "auth": {
+                  "type": "noauth"
+                }
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('Status 401', () => pm.response.to.have.status(401));"
+                    ]
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
     {
       "name": "Semana 7 - RabbitMQ (boletas por cola)",
       "description": "La compra envia la boleta a RabbitMQ (productor) y POST /api/boletas/consumir la guarda en la tabla BOLETAS de Oracle (consumidor). Usa tokenGerente (coleccion) y tokenVendedor.",
@@ -308,7 +1005,7 @@
           ]
         },
         {
-          "name": "8. Vendedor ve las boletas -> 200",
+          "name": "8. Vendedor intenta ver las boletas -> 403 (Semana 8: solo descarga)",
           "request": {
             "method": "GET",
             "header": [],
@@ -340,7 +1037,7 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('Status 200 - vendedor puede consultar', () => pm.response.to.have.status(200));"
+                  "pm.test('Status 403 - el vendedor solo puede descargar tickets', () => pm.response.to.have.status(403));"
                 ]
               }
             }
@@ -979,7 +1676,7 @@
           },
           "item": [
             {
-              "name": "1. Vendedor consulta estadisticas -> 200",
+              "name": "1. Vendedor intenta consultar estadisticas -> 403 (Semana 8: solo descarga)",
               "request": {
                 "method": "GET",
                 "header": [],
@@ -1002,14 +1699,14 @@
                   "script": {
                     "type": "text/javascript",
                     "exec": [
-                      "pm.test('Status 200 - vendedor puede consultar', () => pm.response.to.have.status(200));"
+                      "pm.test('Status 403 - el vendedor solo puede descargar tickets', () => pm.response.to.have.status(403));"
                     ]
                   }
                 }
               ]
             },
             {
-              "name": "2. Vendedor consulta historial -> 200",
+              "name": "2. Vendedor intenta consultar historial -> 403 (Semana 8: solo descarga)",
               "request": {
                 "method": "GET",
                 "header": [],
@@ -1037,7 +1734,7 @@
                   "script": {
                     "type": "text/javascript",
                     "exec": [
-                      "pm.test('Status 200', () => pm.response.to.have.status(200));"
+                      "pm.test('Status 403 - el vendedor solo puede descargar tickets', () => pm.response.to.have.status(403));"
                     ]
                   }
                 }

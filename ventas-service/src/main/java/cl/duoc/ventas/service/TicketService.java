@@ -42,18 +42,27 @@ public class TicketService {
     private final TicketPdfService pdfService;
     private final AlmacenamientoEfsService efs;
     private final AlmacenamientoS3Service s3;
+    private final TicketColaProductor cola;
 
     public TicketService(TicketRepository repository,
                          CompraService compraService,
                          TicketPdfService pdfService,
                          AlmacenamientoEfsService efs,
-                         AlmacenamientoS3Service s3) {
+                         AlmacenamientoS3Service s3,
+                         TicketColaProductor cola) {
         this.repository = repository;
         this.compraService = compraService;
         this.pdfService = pdfService;
         this.efs = efs;
         this.s3 = s3;
+        this.cola = cola;
     }
+
+    /*
+     * Semana 8: todo el sistema de tickets envia sus datos a RabbitMQ:
+     *   - operacion exitosa  -> COLA 1 (tickets.queue), despues de guardar en Oracle
+     *   - operacion fallida  -> COLA 2 (tickets.error.queue), con el motivo del error
+     */
 
     // ------------------------------------------------------------------ generar
 
@@ -83,9 +92,11 @@ public class TicketService {
                     subirAS3(ticket);
                 } catch (AlmacenamientoException e) {
                     log.warn("Ticket {} queda en EFS, no se pudo subir a S3: {}", ticket.getCodigo(), e.getMessage());
+                    cola.enviarACola2(ticket, "SUBIR_S3", e.getMessage());          // Semana 8: error -> cola 2
                 }
             }
         }
+        tickets.forEach(t -> cola.enviarACola1(t, "GENERADO"));                    // Semana 8: -> cola 1
         return tickets.stream().map(TicketResponse::desde).toList();
     }
 
@@ -95,7 +106,7 @@ public class TicketService {
     @Transactional
     public TicketResponse subir(Long id) {
         Ticket ticket = buscar(id);
-        subirAS3(ticket);
+        subirConCola(ticket);
         return TicketResponse.desde(ticket);
     }
 
@@ -103,8 +114,19 @@ public class TicketService {
     @Transactional
     public List<TicketResponse> subirPendientes(Long eventoId) {
         List<Ticket> pendientes = repository.buscar(eventoId, null, EstadoTicket.GENERADO_EFS);
-        pendientes.forEach(this::subirAS3);
+        pendientes.forEach(this::subirConCola);
         return pendientes.stream().map(TicketResponse::desde).toList();
+    }
+
+    /** Semana 8: sube a S3 y avisa a la cola 1 (exito) o a la cola 2 (error, y relanza la excepcion). */
+    private void subirConCola(Ticket ticket) {
+        try {
+            subirAS3(ticket);
+        } catch (AlmacenamientoException e) {
+            cola.enviarACola2(ticket, "SUBIR_S3", e.getMessage());
+            throw e;
+        }
+        cola.enviarACola1(ticket, "SUBIDO_S3");
     }
 
     /** EFS -> S3. Si el archivo ya no esta en EFS, se vuelve a generar. Luego se borra el temporal. */
@@ -176,11 +198,17 @@ public class TicketService {
         ticket.setFechaActualizacion(LocalDateTime.now());
 
         byte[] pdf = pdfService.generar(ticket);
-        if (ticket.getEstado() == EstadoTicket.SUBIDO_S3) {
-            s3.subir(ticket.getRutaArchivo(), pdf, CONTENT_TYPE_PDF);  // sobrescribe el objeto en S3
-        } else {
-            efs.guardar(ticket.getRutaArchivo(), pdf);                   // sobrescribe el temporal
+        try {
+            if (ticket.getEstado() == EstadoTicket.SUBIDO_S3) {
+                s3.subir(ticket.getRutaArchivo(), pdf, CONTENT_TYPE_PDF);  // sobrescribe el objeto en S3
+            } else {
+                efs.guardar(ticket.getRutaArchivo(), pdf);                   // sobrescribe el temporal
+            }
+        } catch (AlmacenamientoException e) {
+            cola.enviarACola2(ticket, "MODIFICAR", e.getMessage());          // Semana 8: error -> cola 2
+            throw e;
         }
+        cola.enviarACola1(ticket, "MODIFICADO");                              // Semana 8: -> cola 1
         return TicketResponse.desde(ticket);
     }
 
@@ -188,11 +216,17 @@ public class TicketService {
     @Transactional
     public TicketResponse eliminar(Long id) {
         Ticket ticket = buscar(id);
-        if (ticket.getEstado() == EstadoTicket.SUBIDO_S3) {
-            s3.eliminar(ticket.getRutaArchivo());
+        try {
+            if (ticket.getEstado() == EstadoTicket.SUBIDO_S3) {
+                s3.eliminar(ticket.getRutaArchivo());
+            }
+            efs.eliminar(ticket.getRutaArchivo());
+        } catch (AlmacenamientoException e) {
+            cola.enviarACola2(ticket, "ELIMINAR", e.getMessage());           // Semana 8: error -> cola 2
+            throw e;
         }
-        efs.eliminar(ticket.getRutaArchivo());
         repository.delete(ticket);
+        cola.enviarACola1(ticket, "ELIMINADO");                               // Semana 8: -> cola 1
         return TicketResponse.desde(ticket);
     }
 

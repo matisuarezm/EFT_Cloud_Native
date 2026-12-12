@@ -60,15 +60,27 @@ class SeguridadTests {
     }
 
     @Test
-    void vendedorPuedeConsultar() throws Exception {
+    void vendedorPuedeDescargarTickets() throws Exception {
+        // Semana 8: el vendedor SOLO puede descargar tickets. Pasa la seguridad y llega al controller
+        // (404 porque no hay tickets de ese evento en la base de pruebas, pero no 403)
+        mvc.perform(get("/api/tickets/descargar").param("eventoId", "999").with(conRol("vendedor")))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void vendedorNoPuedeConsultarOtrosEndpoints() throws Exception {
         mvc.perform(get("/api/compras").with(conRol("vendedor")))
-                .andExpect(status().isOk());
+                .andExpect(status().isForbidden());
+        mvc.perform(get("/api/estadisticas/eventos").with(conRol("vendedor")))
+                .andExpect(status().isForbidden());
+        mvc.perform(get("/api/cola-tickets").with(conRol("vendedor")))
+                .andExpect(status().isForbidden());
     }
 
     @Test
     void rolSinImportarMayusculas() throws Exception {
-        mvc.perform(get("/api/compras").with(conRol("Vendedor")))
-                .andExpect(status().isOk());
+        mvc.perform(get("/api/tickets/descargar").param("eventoId", "999").with(conRol("Vendedor")))
+                .andExpect(status().isNotFound());
     }
 
     @Test

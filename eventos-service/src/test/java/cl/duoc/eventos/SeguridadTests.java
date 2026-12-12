@@ -50,14 +50,15 @@ class SeguridadTests {
     }
 
     @Test
-    void vendedorPuedeConsultar() throws Exception {
+    void vendedorNoPuedeConsultarEventos() throws Exception {
+        // Semana 8: el vendedor solo puede descargar tickets (endpoint de ventas-service)
         mvc.perform(get("/api/eventos").with(conRol("vendedor")))
-                .andExpect(status().isOk());
+                .andExpect(status().isForbidden());
     }
 
     @Test
     void rolSinImportarMayusculas() throws Exception {
-        mvc.perform(get("/api/eventos").with(conRol("Vendedor")))
+        mvc.perform(get("/api/eventos").with(conRol("Gerente")))
                 .andExpect(status().isOk());
     }
 

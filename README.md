@@ -1,4 +1,4 @@
-# Eventos Cloud Native – Semanas 1 a 7 (CDY2204)
+# Eventos Cloud Native – Semanas 1 a 8 (CDY2204)
 
 ## Cinthya Guzman / Matias Suarez
 
@@ -113,6 +113,80 @@ Respuesta `201 Created`:
 | 404 | El evento o la compra no existen |
 | 409 | No quedan entradas suficientes o el evento ya se realizó |
 | 503 | ventas-service no logra comunicarse con eventos-service |
+
+---
+
+## Semana 8 (Sumativa) – Sistema asíncrono de tickets con dos colas
+
+**Caso:** todo el sistema de tickets envía sus datos a la **cola 1**; si la operación falla, el ticket va a la
+**cola 2**, que almacena todos los mensajes con error. Un endpoint adicional consume la cola 1 y guarda los
+mensajes en la tabla nueva **`TICKETS_PROCESADOS`** de Oracle Cloud.
+
+```
+ Operación de ticket (generar / subir a S3 / modificar / eliminar)
+        │ OK                                     │ falla (S3, EFS...)
+        ▼                                        ▼
+ tickets.exchange ─(ticket.procesar)─► COLA 1    tickets.dlx ─(ticket.error)─► COLA 2
+                                     tickets.queue ──(rechazo: dead-letter)──► tickets.error.queue
+                                           │
+ POST /api/cola-tickets/consumir ──► valida ─► TICKETS_PROCESADOS (Oracle) ─► basicAck
+                                           └─► inválido ─► basicReject(requeue=false) ─► COLA 2
+```
+
+| Elemento | Valor |
+|---|---|
+| Cola 1 | `tickets.queue` (durable, `x-dead-letter-exchange=tickets.dlx`, `x-dead-letter-routing-key=ticket.error`) |
+| Exchange cola 1 | `tickets.exchange` (direct), routing key `ticket.procesar` |
+| Cola 2 (errores) | `tickets.error.queue` (durable) |
+| Dead letter exchange | `tickets.dlx` (direct), routing key `ticket.error` |
+| Componente que envía a ambas colas | `TicketColaProductor` (`enviarACola1` / `enviarACola2`) |
+| Consumidor | `TicketColaConsumidor` (ack manual; rechazo → cola 2) |
+| Tabla nueva | `TICKETS_PROCESADOS` (MENSAJE_ID único) |
+| Contenedor | `rabbitmq:3-management` en la EC2 (el mismo de la Semana 7) |
+
+### Mensajes por operación de ticket
+
+| Operación | Éxito → cola 1 | Falla → cola 2 |
+|---|---|---|
+| Generar tickets (`POST /api/compras/{id}/tickets`) | `GENERADO` (uno por ticket) | `SUBIR_S3` si S3 no responde |
+| Subir a S3 (`POST /api/tickets/{id}/s3`, `/s3/pendientes`) | `SUBIDO_S3` | `SUBIR_S3` |
+| Modificar (`PUT /api/tickets/{id}`) | `MODIFICADO` | `MODIFICAR` |
+| Eliminar (`DELETE /api/tickets/{id}`) | `ELIMINADO` | `ELIMINAR` |
+| Consumir: mensaje inválido o error al guardar | — | rechazo → dead-letter a la cola 2 |
+
+### Endpoints nuevos (solo rol gerente)
+
+| Método | Ruta | Qué hace |
+|---|---|---|
+| GET | `/api/cola-tickets` | Mensajes pendientes en la cola 1 y en la cola 2 |
+| POST | `/api/cola-tickets/consumir` | Consume la cola 1 y guarda en `TICKETS_PROCESADOS` |
+| GET | `/api/cola-tickets/procesados` | Registros de `TICKETS_PROCESADOS` |
+| GET | `/api/cola-tickets/errores` | Mensajes de la cola 2 (sin sacarlos, nack + requeue) |
+| POST | `/api/cola-tickets/simular-error` | Envía a la cola 1 un mensaje incompleto para probar la cola 2 |
+
+### Roles (Azure AD B2C, claim `extension_consultaRole`)
+
+| Rol | Permisos |
+|---|---|
+| `vendedor` | **Solo** `GET /api/tickets/descargar` (descargar tickets por usuario o evento) |
+| `gerente` | Todos los demás endpoints (y también descargar) |
+| Sin rol / sin token | 403 / 401 |
+
+### API Gateway (rutas nuevas con el autorizador `AzureB2C-JWT`)
+
+| Ruta | Integración (ANY) |
+|---|---|
+| GET `/api/cola-tickets` | `http://184.197.226.230:8082/api/cola-tickets` |
+| POST `/api/cola-tickets/consumir` | `http://184.197.226.230:8082/api/cola-tickets/consumir` |
+| GET `/api/cola-tickets/procesados` | `http://184.197.226.230:8082/api/cola-tickets/procesados` |
+| GET `/api/cola-tickets/errores` | `http://184.197.226.230:8082/api/cola-tickets/errores` |
+| POST `/api/cola-tickets/simular-error` | `http://184.197.226.230:8082/api/cola-tickets/simular-error` |
+
+### Postman
+
+Carpeta **Semana 8 - Sumativa**: A. Gerente (estado de colas → generar tickets → modificar → simular error →
+**consumir** → cola 1 vacía y error en la cola 2 → ver errores → procesados en Oracle → estadísticas → eliminar →
+consumir), B. Vendedor (descargar 200; estadísticas, generar y consumir 403) y C. Sin token (401).
 
 ---
 

@@ -3,7 +3,6 @@ package cl.duoc.eventos.config;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.http.HttpMethod;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
@@ -27,9 +26,10 @@ import org.springframework.security.web.SecurityFilterChain;
  * Asi la API queda protegida dos veces: en AWS API Gateway (autorizador JWT, Semana 4)
  * y aqui, aunque alguien llame directo a la IP de la EC2 sin pasar por el Gateway.
  *
- * Semana 6: ademas de autenticar, se AUTORIZA por rol (claim extension_consultaRole del token):
- *   - vendedor (consulta): solo puede consultar -> peticiones GET.
- *   - gerente  (admin)   : puede todo -> GET, POST, PUT y DELETE.
+ * Semana 6: ademas de autenticar, se AUTORIZA por rol (claim extension_consultaRole del token).
+ * Semana 8 (requisito de la sumativa): 2 roles
+ *   - vendedor: SOLO puede usar el endpoint de descargar tickets (GET /api/tickets/descargar).
+ *   - gerente : puede usar todos los demas endpoints (y tambien descargar).
  * Sin token -> 401 (no autenticado). Token valido pero sin el rol necesario -> 403 (prohibido).
  * El API Gateway solo comprueba que el token sea valido; la decision por rol se toma aqui.
  */
@@ -39,7 +39,6 @@ public class SecurityConfig {
 
     /** Roles que vienen en el token (valores del atributo consultaRole en Azure). */
     static final String GERENTE = "gerente";
-    static final String VENDEDOR = "vendedor";
 
     /** Nombre del claim con el rol (application.properties -> app.security.claim-rol). */
     @Value("${app.security.claim-rol}")
@@ -55,9 +54,7 @@ public class SecurityConfig {
                 .authorizeHttpRequests(auth -> auth
                         // Healthcheck de Docker Compose y del pipeline: debe responder sin token
                         .requestMatchers("/actuator/health/**", "/actuator/info").permitAll()
-                        // Consultas (GET): gerente y vendedor
-                        .requestMatchers(HttpMethod.GET, "/api/**").hasAnyRole(GERENTE, VENDEDOR)
-                        // Crear, modificar, subir y eliminar (POST, PUT, DELETE): solo gerente
+                        // Semana 8: eventos-service no tiene endpoints de descarga -> todo solo gerente
                         .anyRequest().hasRole(GERENTE))
                 // Valida el JWT (firma, iss, aud, exp) y le asigna el rol con jwtAuthenticationConverter()
                 .oauth2ResourceServer(oauth2 -> oauth2.jwt(jwt -> jwt.jwtAuthenticationConverter(jwtAuthenticationConverter())));

@@ -204,8 +204,9 @@ class BoletaControllerTests {
 
     @Test
     @WithMockUser(roles = "vendedor")
-    void vendedorPuedeVerBoletasPeroNoConsumir() throws Exception {
-        mvc.perform(get("/api/boletas")).andExpect(status().isOk());
+    void vendedorNoPuedeVerNiConsumirBoletas() throws Exception {
+        // Semana 8: el vendedor solo puede descargar tickets
+        mvc.perform(get("/api/boletas")).andExpect(status().isForbidden());
         mvc.perform(post("/api/boletas/consumir")).andExpect(status().isForbidden());
     }
 }
