@@ -1,6 +1,6 @@
 {
   "info": {
-    "name": "Eventos Cloud Native - Semanas 1 a 8",
+    "name": "Eventos Cloud Native - Semanas 1 a 8 + EFT",
     "description": "Pruebas de eventos-service y ventas-service. Cambia la variable 'host' por la IP elastica de tu EC2 (o localhost).",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
@@ -59,9 +59,548 @@
       "key": "pendientesAntes",
       "value": "0",
       "type": "string"
+    },
+    {
+      "key": "mensajeId",
+      "value": ""
+    },
+    {
+      "key": "mensajeErrorId",
+      "value": ""
+    },
+    {
+      "key": "dlqAntes",
+      "value": "0"
     }
   ],
   "item": [
+    {
+      "name": "EFT - BFF (cola de compras + DLQ)",
+      "description": "Postman -> API Gateway -> bff-service -> RabbitMQ (cola.compras / cola.compras.dlq) -> ventas-service (Oracle + EFS + S3)",
+      "item": [
+        {
+          "name": "1. Estado de las colas (antes)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{gatewayUrl}}/api/bff/colas",
+              "host": [
+                "{{gatewayUrl}}"
+              ],
+              "path": [
+                "api",
+                "bff",
+                "colas"
+              ]
+            },
+            "description": "",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tokenGerente}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Muestra cola.compras y su DLQ\", () => {",
+                  "  const c = pm.response.json();",
+                  "  pm.expect(c.cola).to.eql(\"cola.compras\");",
+                  "  pm.expect(c.dlq).to.eql(\"cola.compras.dlq\");",
+                  "});",
+                  "pm.collectionVariables.set(\"dlqAntes\", pm.response.json().enDlq);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "2. Eventos disponibles (BFF -> eventos-service)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{gatewayUrl}}/api/bff/eventos",
+              "host": [
+                "{{gatewayUrl}}"
+              ],
+              "path": [
+                "api",
+                "bff",
+                "eventos"
+              ]
+            },
+            "description": "",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tokenGerente}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+                  "const eventos = pm.response.json();",
+                  "pm.test(\"Eventos con nombre, fecha y precio\", () => {",
+                  "  pm.expect(eventos.length).to.be.above(0);",
+                  "  pm.expect(eventos[0]).to.include.keys(\"nombre\", \"fecha\", \"precioEntrada\");",
+                  "});",
+                  "pm.collectionVariables.set(\"eventoId\", eventos[0].id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "3. Comprar entradas (PRODUCTOR: cola.compras)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{gatewayUrl}}/api/bff/compras",
+              "host": [
+                "{{gatewayUrl}}"
+              ],
+              "path": [
+                "api",
+                "bff",
+                "compras"
+              ]
+            },
+            "description": "",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tokenGerente}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"eventoId\": {{eventoId}},\n  \"cantidad\": 2,\n  \"nombreCliente\": \"Camila Rojas\",\n  \"emailCliente\": \"camila.rojas@correo.cl\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 202 (aceptada)\", () => pm.response.to.have.status(202));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"Queda PROCESANDO en cola.compras\", () => {",
+                  "  pm.expect(r.estado).to.eql(\"PROCESANDO\");",
+                  "  pm.expect(r.cola).to.eql(\"cola.compras\");",
+                  "});",
+                  "pm.collectionVariables.set(\"mensajeId\", r.mensajeId);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "4. Estado de las colas (la compra espera)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{gatewayUrl}}/api/bff/colas",
+              "host": [
+                "{{gatewayUrl}}"
+              ],
+              "path": [
+                "api",
+                "bff",
+                "colas"
+              ]
+            },
+            "description": "",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tokenGerente}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Hay al menos 1 compra pendiente\", () => pm.expect(pm.response.json().pendientes).to.be.above(0));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "5. Procesar compras (CONSUMIDOR: Oracle + tickets en S3)",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{gatewayUrl}}/api/bff/compras/procesar",
+              "host": [
+                "{{gatewayUrl}}"
+              ],
+              "path": [
+                "api",
+                "bff",
+                "compras",
+                "procesar"
+              ]
+            },
+            "description": "",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tokenGerente}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "const item = r.compras.find(c => c.mensajeId === pm.collectionVariables.get(\"mensajeId\"));",
+                  "pm.test(\"La compra se registro (ack)\", () => pm.expect(item).to.not.be.undefined);",
+                  "pm.test(\"Resumen: entradas, precio unitario y total\", () => {",
+                  "  pm.expect(item.compra.cantidadEntradas).to.eql(2);",
+                  "  pm.expect(item.compra.precioTotal).to.eql(item.compra.precioUnitario * 2);",
+                  "});",
+                  "pm.test(\"Se generaron 2 tickets\", () => pm.expect(item.tickets.length).to.eql(2));",
+                  "pm.collectionVariables.set(\"compraId\", item.compra.idCompra);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "6. Comprar evento inexistente (va a la cola)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{gatewayUrl}}/api/bff/compras",
+              "host": [
+                "{{gatewayUrl}}"
+              ],
+              "path": [
+                "api",
+                "bff",
+                "compras"
+              ]
+            },
+            "description": "",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tokenGerente}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"eventoId\": 999999,\n  \"cantidad\": 1,\n  \"nombreCliente\": \"Camila Rojas\",\n  \"emailCliente\": \"camila.rojas@correo.cl\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 202: el productor la acepta\", () => pm.response.to.have.status(202));",
+                  "pm.collectionVariables.set(\"mensajeErrorId\", pm.response.json().mensajeId);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "7. Procesar: el error se envia a la DLQ",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{gatewayUrl}}/api/bff/compras/procesar",
+              "host": [
+                "{{gatewayUrl}}"
+              ],
+              "path": [
+                "api",
+                "bff",
+                "compras",
+                "procesar"
+              ]
+            },
+            "description": "",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tokenGerente}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "const error = r.errores.find(e => e.mensajeId === pm.collectionVariables.get(\"mensajeErrorId\"));",
+                  "pm.test(\"Rechazado (basicNack) por evento inexistente\", () => {",
+                  "  pm.expect(error).to.not.be.undefined;",
+                  "  pm.expect(error.motivo).to.include(\"404\");",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "8. Ver mensajes de la DLQ (x-death)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{gatewayUrl}}/api/bff/colas/errores",
+              "host": [
+                "{{gatewayUrl}}"
+              ],
+              "path": [
+                "api",
+                "bff",
+                "colas",
+                "errores"
+              ]
+            },
+            "description": "",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tokenGerente}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+                  "const lista = pm.response.json();",
+                  "const m = lista.find(e => e.contenido.mensajeId === pm.collectionVariables.get(\"mensajeErrorId\"));",
+                  "pm.test(\"El mensaje esta en la DLQ con el motivo de RabbitMQ\", () => {",
+                  "  pm.expect(m).to.not.be.undefined;",
+                  "  pm.expect(m.motivo).to.include(\"rejected\");",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "9. Estado de las colas (DLQ con el error)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{gatewayUrl}}/api/bff/colas",
+              "host": [
+                "{{gatewayUrl}}"
+              ],
+              "path": [
+                "api",
+                "bff",
+                "colas"
+              ]
+            },
+            "description": "",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tokenGerente}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"La DLQ tiene un mensaje mas que al inicio\", () =>",
+                  "  pm.expect(pm.response.json().enDlq).to.be.above(Number(pm.collectionVariables.get(\"dlqAntes\"))));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "10. Vendedor intenta comprar por el BFF -> 403",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{gatewayUrl}}/api/bff/compras",
+              "host": [
+                "{{gatewayUrl}}"
+              ],
+              "path": [
+                "api",
+                "bff",
+                "compras"
+              ]
+            },
+            "description": "",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tokenVendedor}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"eventoId\": {{eventoId}},\n  \"cantidad\": 2,\n  \"nombreCliente\": \"Camila Rojas\",\n  \"emailCliente\": \"camila.rojas@correo.cl\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 403 (rol sin permiso)\", () => pm.response.to.have.status(403));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "11. Sin token -> 401 (API Gateway)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{gatewayUrl}}/api/bff/colas",
+              "host": [
+                "{{gatewayUrl}}"
+              ],
+              "path": [
+                "api",
+                "bff",
+                "colas"
+              ]
+            },
+            "description": "",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 401\", () => pm.response.to.have.status(401));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
     {
       "name": "Semana 8 - Sumativa (2 colas de tickets + roles)",
       "description": "Cola 1 (tickets.queue): datos de cada operacion de ticket. Cola 2 (tickets.error.queue): mensajes con error. Rol gerente: todo; rol vendedor: solo descargar tickets.",

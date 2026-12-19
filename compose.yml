@@ -1,4 +1,4 @@
-# Despliegue de los dos microservicios en la instancia EC2.
+# Despliegue de los microservicios en la instancia EC2 (EFT: eventos, ventas, bff + RabbitMQ).
 # Las variables (${...}) se leen del archivo .env que el pipeline crea en la EC2.
 services:
   # Semana 7: servicio de colas RabbitMQ (imagen con la interfaz de administracion web)
@@ -85,6 +85,36 @@ services:
         condition: service_healthy
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://localhost:8082/actuator/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 60s
+
+  # EFT: BFF (Backend for Frontend). Orquesta la cola de compras (cola.compras + DLQ)
+  # y llama a eventos-service y ventas-service por la red interna de Docker.
+  bff-service:
+    image: ${DOCKERHUB_USERNAME}/bff-service:${IMAGE_TAG:-latest}
+    container_name: bff-service
+    restart: unless-stopped
+    ports:
+      - "8083:8083"               # el API Gateway llama a este puerto (/api/bff/...)
+    environment:
+      EVENTOS_URL: http://eventos-service:8081
+      VENTAS_URL: http://ventas-service:8082
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_USER: ${RABBITMQ_USER}
+      RABBITMQ_PASS: ${RABBITMQ_PASS}
+      ISSUER_URI: ${ISSUER_URI}
+      AUDIENCE: ${AUDIENCE}
+      JAVA_OPTS: "-XX:MaxRAMPercentage=75"
+    mem_limit: 350m
+    depends_on:
+      ventas-service:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8083/actuator/health"]
       interval: 15s
       timeout: 5s
       retries: 10

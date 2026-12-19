@@ -1,4 +1,4 @@
-# Eventos Cloud Native – Semanas 1 a 8 (CDY2204)
+# Eventos Cloud Native – Semanas 1 a 8 + EFT (CDY2204)
 
 ## Cinthya Guzman / Matias Suarez
 
@@ -115,6 +115,37 @@ Respuesta `201 Created`:
 | 503 | ventas-service no logra comunicarse con eventos-service |
 
 ---
+
+## EFT – BFF que orquesta la cola de compras
+
+Siguiendo la recomendación del docente ("mantener la arquitectura desarrollada"), la EFT reutiliza todo el sistema de las Semanas 1 a 8 y agrega un tercer microservicio, **`bff-service`** (Backend for Frontend, puerto 8083), cuya función es orquestar las llamadas a las colas. Además se agregan **pruebas de integración con un RabbitMQ real** (Testcontainers) y los **scripts de la base Oracle** (`scripts-oracle/`).
+
+```
+Postman ──Bearer JWT (Azure AD B2C)──► API Gateway (autorizador JWT) ── 401 sin token
+                                          ▼
+                       bff-service :8083 (Spring Security, rol gerente) ── 403 vendedor
+   POST /api/bff/compras ──► exchange.compras ──(compra.procesar)──► cola.compras
+   POST /api/bff/compras/procesar ◄── basicGet ── cola.compras
+        ├─ OK    → ventas-service: POST /api/compras + POST /api/compras/{id}/tickets → basicAck
+        │          (Oracle COMPRAS/TICKETS, PDF EFS → S3, boletas.queue y tickets.queue)
+        └─ error → basicNack(requeue=false) ──► exchange.dlx ──(error.compra)──► cola.compras.dlq
+```
+
+| Método | Ruta (API Gateway → EC2 :8083) | Descripción |
+|---|---|---|
+| GET | `/api/bff/eventos` | Eventos disponibles (desde eventos-service) |
+| POST | `/api/bff/compras` | **Productor**: publica la compra en `cola.compras` (202 PROCESANDO) |
+| POST | `/api/bff/compras/procesar` | **Consumidor**: registra la compra, genera los tickets y devuelve el resumen |
+| GET | `/api/bff/colas` | Mensajes pendientes en `cola.compras` y en la DLQ |
+| GET | `/api/bff/colas/errores` | Mensajes de la DLQ con el motivo (`x-death`) |
+
+**Roles:** el BFF es solo para el **gerente**; el **vendedor** recibe 403 (sigue pudiendo descargar tickets en ventas-service, como en la Semana 8).
+
+**Pruebas:**
+- `BffControllerTests` (unitarias): productor, consumidor (ack / DLQ), validaciones y roles, con RabbitMQ simulado.
+- `ColaComprasIntegracionTests` (integración): levanta `rabbitmq:3.13-management` en Docker con Testcontainers y comprueba de punta a punta que la compra exitosa se confirma y que la fallida termina en `cola.compras.dlq` por el dead letter exchange. Corre en el pipeline; en un PC sin Docker se omite.
+
+**Postman:** carpeta *EFT - BFF (cola de compras + DLQ)* de la colección (11 requests).
 
 ## Semana 8 (Sumativa) – Sistema asíncrono de tickets con dos colas
 

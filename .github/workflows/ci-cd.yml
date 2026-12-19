@@ -18,14 +18,16 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # 1) Compila y ejecuta las pruebas automaticas (H2 en memoria)
+  # 1) Compila y ejecuta las pruebas automaticas
+  #    - eventos/ventas: H2 en memoria
+  #    - bff-service: unitarias + INTEGRACION con RabbitMQ real (Testcontainers usa el Docker del runner)
   test:
     name: Pruebas ${{ matrix.service }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        service: [eventos-service, ventas-service]
+        service: [eventos-service, ventas-service, bff-service]
     steps:
       - uses: actions/checkout@v4
 
@@ -55,7 +57,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        service: [eventos-service, ventas-service]
+        service: [eventos-service, ventas-service, bff-service]
     steps:
       - uses: actions/checkout@v4
 
