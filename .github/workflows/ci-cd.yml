@@ -38,7 +38,14 @@ jobs:
           cache: maven
           cache-dependency-path: ${{ matrix.service }}/pom.xml
 
+      # EFT: el Docker del runner exige API >= 1.40; Testcontainers usa 1.32 por defecto.
+      # Se fija la version de la API de Docker para que la prueba de integracion con RabbitMQ corra.
+      - name: Configurar Docker API para Testcontainers
+        run: echo "api.version=1.44" > ~/.docker-java.properties
+
       - name: mvn verify
+        env:
+          DOCKER_API_VERSION: '1.44'
         run: mvn -B -ntp -f ${{ matrix.service }}/pom.xml verify
 
       - name: Guardar reportes de pruebas
